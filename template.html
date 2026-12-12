@@ -1,0 +1,66 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NR-ChannelLab · 上行信道估计</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f8;color:#192f46;font:15px/1.6 system-ui}
+main{max-width:1040px;margin:auto;padding:28px 3vw}header{background:#102b45;color:white;padding:30px;border-radius:17px}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(24px,4vw,36px);line-height:1.32;margin-top:12px}h2{font-size:20px}header p{color:#bdd4e5;margin:0}
+small{font-size:12px;font-weight:bold;letter-spacing:1.4px;color:#007367}header small{color:#6be0ce}
+section{background:#fff;padding:clamp(13px,3vw,26px);margin:18px 0;border-radius:16px;border:1px solid #d6e1eb}
+.controls{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:20px}select{background:#f4f7fa;color:inherit;border:1px solid #bed0e1;font:inherit;padding:5px;border-radius:6px}
+table{width:100%;border-collapse:collapse;font-size:clamp(11px,2vw,15px);font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid #e5edf3;text-align:right;padding:9px 2px}th:first-child,td:first-child{text-align:left}
+th{color:#52708b;font-size:.94em}tr.active{background:#e5f8f4;color:#076859;font-weight:650}
+p{color:#46647b}.call{background:#eaf3f9;padding:13px;margin:15px 0 0;border-radius:9px}canvas{width:100%;height:auto;display:block;image-rendering:pixelated}
+.legend{display:flex;gap:8px;align-items:center;font-size:12px;color:#526685;margin:10px 0}
+.legend i{height:10px;width:120px;background:linear-gradient(90deg,#1c3764,#37c7b1,#ffc055)}
+strong{color:#007367}footer{color:#5a768f;font-size:13px}
+</style>
+<main><header><small>NR-CHANNELLAB　 /　 PUSCH</small><h1>知道信道会变，能少错多少比特？</h1>
+<p>比较线性插值、二维 LMMSE 和基于导频的模型选择。每组 96 个配对时隙，全部数据来自仿真。</p></header>
+<section><small>01　性能对照</small><h2>切换移动速度、导频密度和信噪比</h2>
+<div class="controls"><label>速度 <select id="speed"><option>3</option><option>120</option><option selected>350</option></select> km/h</label>
+<label>DM-RS <select id="count"><option>1</option><option>2</option><option selected>4</option></select> 符号</label>
+<label>Es/N₀ <select id="db"><option>0</option><option>10</option><option selected>20</option><option>30</option></select> dB</label></div>
+<p id="budget"></p>
+<table><thead><tr><th>估计方法</th><th>NMSE / dB</th><th>BER</th><th>共同位置 BER</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="call" id="compare"></p><p style="margin-top:12px">自动选速只观察导频。匹配模型已知真实多普勒统计，理想 CSI 直接使用瞬时信道。定点各行使用匹配模型的滤波系数。比较导频密度时，请看相同数据位置的 BER。</p></section>
+<section><small>02　单个时隙</small><h2>估计误差集中在哪里？</h2>
+<p>固定样本 2001，350 km/h，4 个导频符号，20 dB。此图独立于上方参数。</p>
+<div class="controls"><label>估计方法 <select id="method"></select></label></div>
+<canvas width="720" height="140" id="heat" aria-label="频率与时间上的估计误差"></canvas>
+<div class="legend">−40 dB <i></i> 0 dB　灰色为预留导频行</div>
+<p>从左至右为 72 个子载波，从上至下为 14 个 OFDM 符号。颜色表示 20 log₁₀|Ĥ−H|，每个色块对应一个资源单元。</p></section>
+<section><small>03　独立测试</small><h2>当多径时延不符合假设</h2>
+<p>每组 128 个时隙，4 个导频符号，20 dB。前两列共享同一批衰落与噪声，最后一列更换速度、随机种子和时延。</p>
+<table><thead><tr><th>误码率</th><th>原始 260</th><th>移位 260</th><th>分数时延 295</th></tr></thead><tbody id="hold"></tbody></table>
+<p class="call">时延范围扩大后，滤波器对未见路径更宽容。在原始场景中，精确的时延先验仍能给出更低的误码率。表头速度单位为 km/h。</p></section>
+<footer>3.5 GHz　·　6 PRB　·　15 kHz　·　单天线 16-QAM　·　无信道编码　·　符号内信道恒定</footer></main>
+<script>
+const [stats,stress,maps,pairs]=/*EXPERIMENT*/
+const el=id=>document.getElementById(id)
+const names={LS:'LS 线性插值',static:'静态先验',bank:'自动选速',LMMSE:'匹配 LMMSE',CSI:'理想 CSI',Q8:'8 位',Q12:'12 位',Q16:'16 位',broad:'宽时延先验'}
+const pct=x=>(100*x).toFixed(3)+'%'
+el('method').innerHTML=Object.keys(maps).map(k=>'<option value="'+k+'">'+names[k]+'</option>').join('')
+el('method').value='bank'
+function draw(){
+ const match=r=>r.kmh===el('speed').value&&r.pilots===el('count').value&&r.snr===el('db').value
+ const g=stats.filter(match),p=pairs.find(r=>match(r)&&r.method==='bank'&&r.baseline==='LS')
+ el('budget').textContent='每时隙 '+g[0].bits_per_slot+' 个数据比特，共同数据位置为 2880 比特。'
+ el('rows').innerHTML=g.map(r=>'<tr class="'+(r.method==='bank'?'active':'')+'"><td>'+names[r.method]+'</td><td>'+(+r.nmse?(10*Math.log10(r.nmse)).toFixed(2):'−∞')+'</td><td>'+pct(r.ber)+'</td><td>'+pct(r.common_ber)+'</td></tr>').join('')
+ const pp=x=>(x*100).toFixed(2)
+ el('compare').textContent='自动选速减去 LS 的 BER 差为 '+pp(p.delta_ber)+' 个百分点，配对自助法 95% 区间 ['+pp(p.low)+', '+pp(p.high)+']。'+(p.pilots==='1'?'仅有一个导频符号，无法区分时间相关模型，自动选速回退到静态先验。':'负值表示自动选速误码更少。')
+ const ctx=el('heat').getContext('2d'),v=maps[el('method').value]
+ let j=0
+ for(let t=0;t<14;t++)for(let k=0;k<72;k++){
+  ctx.fillStyle='#d6e0e9'
+  if(![2,5,8,11].includes(t)){
+   const z=Math.max(0,Math.min(2,(v[j++]+40)/20)),u=z>1?z-1:z
+   const a=[28,55,100],b=[55,199,177],c=[255,192,85]
+   ctx.fillStyle='rgb('+a.map((_,i)=>Math.round((1-u)*(z>1?b:a)[i]+u*(z>1?c:b)[i])).join(',')+')'
+  }
+  ctx.fillRect(k*10,t*10,10,10)
+ }
+}
+el('hold').innerHTML=['LS','bank','broad'].map(k=>'<tr><td>'+names[k]+'</td>'+Object.values(stress).map(v=>'<td>'+pct(v[k])+'</td>').join('')+'</tr>').join('')
+document.onchange=draw;draw()
+</script></html>
